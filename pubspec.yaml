@@ -1,0 +1,15 @@
+name: sea_beach_wave_kit
+description: "A beach seen from above: the sea with its swells, waves washing up the sand and leaving it wet, the sand with its grain. A controller moves the sea: to its resting place, the middle, all the way over the screen, or away."
+publish_to: 'none'
+
+environment:
+  sdk: ^3.13.2
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
