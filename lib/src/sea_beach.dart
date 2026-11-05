@@ -347,25 +347,28 @@ class _Waves extends ChangeNotifier {
   }
 }
 
-/// A little crab: it digs up out of its hole in the dry sand, scuttles sideways a way, stops and waves its claws, scuttles on to
-/// somewhere new and digs itself a fresh hole there; each hole fills in after it. Where, as parts of the dry sand; how far, in
-/// pixels.
+/// A little crab: it digs up out of its hole in the dry sand and wanders about, a few short ways each off at its own angle and a
+/// little curved, turning between them, once stopping to wave its claws; then it digs itself a fresh hole where it has got to.
+/// Each hole fills in after it. Where it comes up, as parts of the dry sand.
 class _Crab {
-  _Crab.at(this.born, math.Random r)
-    : x = .08 + r.nextDouble() * .84,
-      y = r.nextDouble(),
-      dx = (r.nextBool() ? 1 : -1) * (22 + r.nextDouble() * 34),
-      on = (r.nextBool() ? 1 : -1) * (22 + r.nextDouble() * 34),
-      walk = 1 + r.nextDouble() * .6,
-      pause = .6 + r.nextDouble() * .8,
-      burstsOut = 2 + r.nextInt(2),
-      burstsOn = 2 + r.nextInt(2);
+  _Crab._(this.born, this.x, this.y, this.ways, this.waveAt);
 
-  /// [dx], the first walk; [on], the second, to where it digs in.
-  final double born, x, y, dx, on, walk, pause;
+  factory _Crab.at(double born, math.Random r) {
+    var side = r.nextBool() ? 1.0 : -1.0;
+    final ways = <_Way>[];
+    for (var i = 3 + r.nextInt(3); i > 0; i--) {
+      // Mostly on along the way it was going; now and then it turns back.
+      if (ways.isNotEmpty && r.nextDouble() < .3) side = -side;
+      ways.add(_Way.random(r, side));
+    }
+    return _Crab._(born, .08 + r.nextDouble() * .84, r.nextDouble(), ways, r.nextInt(ways.length - 1));
+  }
 
-  /// Real crabs scuttle in a few quick dashes with a breath between, each walk its own number.
-  final int burstsOut, burstsOn;
+  final double born, x, y;
+  final List<_Way> ways;
+
+  /// The stop after this way is the long one, where it waves its claws.
+  final int waveAt;
 
   /// Digging out, and digging back down.
   static const emerge = .8;
@@ -373,8 +376,43 @@ class _Crab {
   /// The hole filling in once it has gone.
   static const fill = .5;
 
-  double get life => emerge * 2 + walk * 2 + pause + fill;
+  /// The stop where it waves its claws.
+  static const wave = 1.1;
+
+  /// The stop after way [i]: none after the last, where it digs in.
+  double stopAfter(int i) => i == ways.length - 1 ? 0 : (i == waveAt ? wave : ways[i].stop);
+
+  /// When it starts digging down.
+  late final double digAt = emerge + [for (var i = 0; i < ways.length; i++) ways[i].walk + stopAfter(i)].reduce((x, y) => x + y);
+
+  double get life => digAt + emerge + fill;
 }
+
+/// One way of a crab's wander: off at [angle] for [length] pixels, curved by [bend], in [bursts] dashes, then a [stop] to look about.
+class _Way {
+  const _Way(this.angle, this.length, this.bend, this.walk, this.bursts, this.stop);
+
+  /// Towards the right for a [side] of 1, the left for -1, never steeply up or down the beach: crabs go sideways.
+  factory _Way.random(math.Random r, double side) {
+    final length = 24 + r.nextDouble() * 36;
+    return _Way(
+      (r.nextDouble() * 2 - 1) * .5 + (side < 0 ? math.pi : 0),
+      length,
+      (r.nextDouble() * 2 - 1) * .25,
+      length / (40 + r.nextDouble() * 25),
+      1 + r.nextInt(2),
+      .2 + r.nextDouble() * .5,
+    );
+  }
+
+  final double angle, length, bend, walk, stop;
+  final int bursts;
+}
+
+/// Where a crab is and what it is doing at a moment: [turn] its body's angle; [heading] 1 going towards its right side, -1 its
+/// left; [cycle] and [pace] its legs' step and how hard they work; [lean] into its way; [sink] down a hole, 1 out of sight;
+/// [open] its claws waving.
+typedef _Pose = ({Offset at, double turn, double heading, double cycle, double pace, double lean, double sink, double open});
 
 /// How far down the beach each wave reaches past the sea's edge with the sea at 30%, as parts of the height; less as the sea comes further down.
 const _reach = [.22, .16, .26];
@@ -600,13 +638,99 @@ class _SeaPainter extends CustomPainter {
     // Clear of what sits at the bottom: a crab's claws and feet reach most of its size below its hole.
     final bottom = h - math.max(30.0, crabsClearOf + _crabSize);
     if (bottom <= top) return;
+    final area = Rect.fromLTRB(_crabSize, top, size.width - _crabSize, bottom);
     for (final c in crabs) {
-      final hole = Offset(c.x * size.width, top + c.y * (bottom - top));
-      // Kept on the screen: a walk that would take it off a side goes the other way.
-      double onScreen(double from, double by) => from + by < _crabSize || from + by > size.width - _crabSize ? -by : by;
-      final dx = onScreen(hole.dx, c.dx);
-      _crab(canvas, hole, dx, onScreen(hole.dx + dx, c.on), c, time - c.born);
+      _crab(canvas, c, _route(c, Offset(c.x * size.width, top + c.y * (bottom - top)), area), time - c.born);
     }
+  }
+
+  /// A crab's wander on this beach, from [start]: each way's start, curve point and end. A way that would leave [area] turns back.
+  static List<(Offset, Offset, Offset)> _route(_Crab c, Offset start, Rect area) {
+    final route = <(Offset, Offset, Offset)>[];
+    var from = start;
+    for (final way in c.ways) {
+      var by = Offset(math.cos(way.angle), math.sin(way.angle)) * way.length;
+      final ahead = from + by;
+      if (ahead.dx < area.left || ahead.dx > area.right) by = Offset(-by.dx, by.dy);
+      if (ahead.dy < area.top || ahead.dy > area.bottom) by = Offset(by.dx, -by.dy);
+      final to = Offset((from + by).dx.clamp(area.left, area.right), (from + by).dy.clamp(area.top, area.bottom));
+      route.add((from, Offset.lerp(from, to, .5)! + Offset(-(to - from).dy, (to - from).dx) * way.bend, to));
+      from = to;
+    }
+    return route;
+  }
+
+  static Offset _along((Offset, Offset, Offset) way, double t) {
+    final (from, curve, to) = way;
+    return from * ((1 - t) * (1 - t)) + curve * (2 * (1 - t) * t) + to * (t * t);
+  }
+
+  /// The body's angle and which side leads for going along [way] at [t]: a crab keeps its side to where it's going.
+  static (double, double) _facing((Offset, Offset, Offset) way, double t) {
+    final (from, curve, to) = way;
+    final d = (curve - from) * (1 - t) + (to - curve) * t;
+    final angle = math.atan2(d.dy, d.dx);
+    return d.dx >= 0 ? (angle, 1.0) : (angle + (angle > 0 ? -math.pi : math.pi), -1.0);
+  }
+
+  /// Where [c] is at [a] seconds on [route].
+  _Pose _pose(_Crab c, List<(Offset, Offset, Offset)> route, double a) {
+    const e = _Crab.emerge;
+    if (a < e) {
+      final (turn, heading) = _facing(route.first, 0);
+      return (at: route.first.$1, turn: turn, heading: heading, cycle: a * 7, pace: 1, lean: 0, sink: 1 - Curves.easeOutCubic.transform(a / e), open: 0);
+    }
+    var t = a - e, covered = 0.0;
+    for (var i = 0; i < route.length; i++) {
+      final way = c.ways[i], length = (route[i].$3 - route[i].$1).distance;
+      if (t < way.walk) {
+        final (along, speed) = _scuttle(t / way.walk, way.bursts);
+        final (turn, heading) = _facing(route[i], along);
+        return (
+          at: _along(route[i], along),
+          turn: turn,
+          heading: heading,
+          // The legs' cycle follows the ground covered, so a planted foot stays where it is.
+          cycle: (covered + length * along) / _stride,
+          pace: speed,
+          lean: speed,
+          sink: 0,
+          open: 0,
+        );
+      }
+      t -= way.walk;
+      covered += length;
+      final stop = c.stopAfter(i);
+      if (t < stop) {
+        // Stopped, it turns on the spot to its next way, its legs shuffling to turn it.
+        final (from, wasHeading) = _facing(route[i], 1);
+        final (to, heading) = _facing(route[i + 1], 0);
+        final u = t / stop;
+        final shuffle = math.sin(math.pi * u) * math.min(1.0, (to - from).abs() * 2 + (wasHeading != heading ? .3 : 0));
+        return (
+          at: route[i].$3,
+          turn: from + (to - from) * Curves.easeInOut.transform(u),
+          heading: u < .5 ? wasHeading : heading,
+          cycle: a * 5,
+          pace: .6 * shuffle,
+          lean: 0,
+          sink: 0,
+          open: i == c.waveAt ? math.sin(math.pi * u) : 0,
+        );
+      }
+      t -= stop;
+    }
+    final (turn, heading) = _facing(route.last, 1);
+    return (
+      at: route.last.$3,
+      turn: turn,
+      heading: heading,
+      cycle: a * 7,
+      pace: t < e ? 1 : 0,
+      lean: 0,
+      sink: t < e ? Curves.easeInCubic.transform(t / e) : 1,
+      open: 0,
+    );
   }
 
   /// [t] of a walk made in [n] dashes, each easing off before the next: how far along it is, and how fast it's going, 0 to 1.
@@ -618,64 +742,40 @@ class _SeaPainter extends CustomPainter {
     return ((dash + Curves.easeInOut.transform(local)) / n, local < 1 ? math.sin(math.pi * local) : 0.0);
   }
 
-  void _crab(Canvas canvas, Offset hole, double dx, double on, _Crab c, double a) {
+  void _crab(Canvas canvas, _Crab c, List<(Offset, Offset, Offset)> route, double a) {
     const s = _crabSize, e = _Crab.emerge, f = _Crab.fill;
-    final w = c.walk, outAt = e + w, pauseAt = outAt + c.pause, backAt = pauseAt + w, goneAt = backAt + e;
-    // x: how far it has come from its first hole. sink: how far down in a hole, 1 out of sight.
-    var x = 0.0, speed = 0.0, walking = false, heading = dx.sign, sink = 0.0, open = 0.0;
-    if (a < e) {
-      sink = 1 - Curves.easeOutCubic.transform(a / e);
-    } else if (a < outAt) {
-      final (along, v) = _scuttle((a - e) / w, c.burstsOut);
-      x = dx * along;
-      speed = v;
-      walking = true;
-    } else if (a < pauseAt) {
-      x = dx;
-      open = math.sin(math.pi * (a - outAt) / c.pause);
-    } else if (a < backAt) {
-      final (along, v) = _scuttle((a - pauseAt) / w, c.burstsOn);
-      x = dx + on * along;
-      speed = v;
-      walking = true;
-      heading = on.sign;
-    } else {
-      x = dx + on;
-      heading = on.sign;
-      sink = a < goneAt ? Curves.easeInCubic.transform((a - backAt) / e) : 1;
-    }
+    final (:at, :turn, :heading, :cycle, :pace, :lean, :sink, :open) = _pose(c, route, a);
     final digging = sink > 0 && sink < 1;
     // The hole it came out of opens as it digs up and fills in once it has walked off; the new one opens as it digs down and
     // fills in after it.
-    final first = a < .3 ? a / .3 : (a < outAt ? 1.0 : 1 - (a - outAt) / f);
-    final last = a < backAt ? 0.0 : (a < goneAt ? math.min(1.0, (a - backAt) / .3) : 1 - (a - goneAt) / f);
-    final newHole = hole + Offset(dx + on, 0);
-    for (final (at, opened) in [(hole, first), (newHole, last)]) {
-      if (opened > 0) _hole(canvas, at, opened);
+    final left = e + c.ways.first.walk;
+    final first = a < .3 ? a / .3 : (a < left ? 1.0 : 1 - (a - left) / f);
+    final dig = c.digAt;
+    final last = a < dig ? 0.0 : (a < dig + e ? math.min(1.0, (a - dig) / .3) : 1 - (a - dig - e) / f);
+    final start = route.first.$1, end = route.last.$3;
+    for (final (spot, opened) in [(start, first), (end, last)]) {
+      if (opened > 0) _hole(canvas, spot, opened);
     }
-    final holeRect = Rect.fromCenter(center: Offset.zero, width: s * 1.05 * (a < e ? first : last), height: s * .42 * (a < e ? first : last));
-    if (digging) _flungSand(canvas, a < e ? hole : newHole, a, 1 - (2 * sink - 1).abs());
+    final opened = a < e ? first : last;
+    if (digging) _flungSand(canvas, a < e ? start : end, a, 1 - (2 * sink - 1).abs());
     if (sink >= 1) return;
-    // The legs' cycle follows the ground covered, there and back, so a planted foot stays where it is; digging, they churn.
-    final covered = a < pauseAt ? x.abs() : dx.abs() + (x - dx).abs();
-    final cycle = walking ? covered / _stride : (digging ? a * 7 : 0.0);
-    final pace = walking ? speed : (digging ? 1.0 : 0.0);
     // Each step lifts the body a little and rocks it; digging, it shuffles side to side as it works itself in or out.
     final shuffle = digging ? math.sin(a * 36) * s * .05 : 0.0;
     final down = Offset(shuffle, sink * s * .8);
     final body = down + Offset(0, -s * .04 * pace * (.5 - .5 * math.cos(4 * math.pi * cycle)));
-    final rock = pace * (heading * .05 * speed + .04 * math.sin(2 * math.pi * cycle));
+    final rock = pace * (heading * .05 * lean + .04 * math.sin(2 * math.pi * cycle));
     canvas
       ..save()
-      ..translate(hole.dx + x, hole.dy);
+      ..translate(at.dx, at.dy);
     // In the hole, what has gone below the sand is hidden: only what is above the ground or inside the hole's mouth shows.
     if (sink > 0) {
       canvas.clipPath(
         Path()
           ..addRect(Rect.fromLTRB(-s * 4, -s * 4, s * 4, 0))
-          ..addOval(holeRect),
+          ..addOval(Rect.fromCenter(center: Offset.zero, width: s * 1.05 * opened, height: s * .42 * opened)),
       );
     }
+    canvas.rotate(turn);
     final upper = Paint()
       ..color = colors.crabDark
       ..strokeWidth = s * .085
