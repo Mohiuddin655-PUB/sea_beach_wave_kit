@@ -499,14 +499,34 @@ class _SandPainter extends CustomPainter {
   bool shouldRepaint(_SandPainter old) => old.colors != colors || old.ratio != ratio;
 }
 
-/// The froth behind a wave's edge: across the beach (0 to 1), how far back from the edge, and how big.
-final List<(double, double, double)> _froth = () {
-  final r = math.Random(11);
-  return [for (var i = 0; i < 70; i++) ((i + r.nextDouble()) / 70, 3 + r.nextDouble() * r.nextDouble() * 30, .8 + r.nextDouble() * 2.4)];
-}();
+/// A foam bubble behind a wave's edge: across the beach (0 to 1), how far back from the edge, its [size] (0 to 2 a dot, 3 a ring of
+/// [r]), and its [life]: as the foam thins, the lowest go first, so the small ones burst before the big.
+typedef _Bubble = ({double x, double back, int size, double r, double life});
 
-/// One wave: its place in its round (0 to 1), its shape, and how far it reaches past the sea's edge.
-typedef _Wave = ({double p, double seed, double reach});
+/// The dots' radii and brightness, by size: the small ones packed and bright, the big ones softer.
+const _bubbleRadius = [.7, 1.2, 1.9];
+const _bubbleAlpha = [.9, .75, .6];
+
+/// Each wave's own bubbles, so no two waves leave the same lace: most close to the edge, fewer further back.
+final List<List<_Bubble>> _bubbles = [for (var w = 0; w < _reach.length; w++) _lace(math.Random(11 + w * 31))];
+
+List<_Bubble> _lace(math.Random r) => [
+  for (var i = 0; i < 320; i++)
+    () {
+      final roll = r.nextDouble();
+      final size = roll < .5 ? 0 : (roll < .8 ? 1 : (roll < .93 ? 2 : 3));
+      return (
+        x: r.nextDouble(),
+        back: 1 + math.pow(r.nextDouble(), 1.8).toDouble() * (size == 3 ? 24 : 34),
+        size: size,
+        r: 2.2 + r.nextDouble() * 2.8,
+        life: .65 * r.nextDouble() + .35 * size / 3,
+      );
+    }(),
+];
+
+/// One wave: its place in its round (0 to 1), its shape, how far it reaches past the sea's edge, and which it is, for its bubbles.
+typedef _Wave = ({double p, double seed, double reach, int i});
 
 class _SeaPainter extends CustomPainter {
   const _SeaPainter({
@@ -596,6 +616,17 @@ class _SeaPainter extends CustomPainter {
       ..close();
   }
 
+  /// Everything below the line [y].
+  Path _below(Size size, double Function(double x) y) {
+    final path = Path()..moveTo(0, size.height + 40);
+    for (var x = 0.0; x <= size.width + 6; x += 6) {
+      path.lineTo(x, y(x));
+    }
+    return path
+      ..lineTo(size.width + 6, size.height + 40)
+      ..close();
+  }
+
   Path _line(Size size, double Function(double x) y) {
     final path = Path()..moveTo(0, y(0));
     for (var x = 6.0; x <= size.width + 6; x += 6) {
@@ -616,17 +647,62 @@ class _SeaPainter extends CustomPainter {
     );
   }
 
-  /// Foam along the line [y], with the froth behind it.
-  void _foam(Canvas canvas, Size size, double Function(double x) y, double strength) {
+  /// How thick [w]'s foam is at [x], 0 to 1: it gathers in clumps with thin stretches between.
+  static double _clump(double x, _Wave w) =>
+      (.5 + .35 * math.sin(x / 37 + w.seed * 2) + .25 * math.sin(x / 89 + w.seed * .7) + .15 * math.sin(x / 17 + w.seed * 4.1)).clamp(0.0, 1.0);
+
+  /// [w]'s foam along the line [y], [drift] pixels back towards the sea: a band of froth, thicker in clumps, with lace of bubbles behind
+  /// it and a bright edge. As [strength] falls it breaks up, the thin stretches and the small bubbles going first.
+  void _foam(Canvas canvas, Size size, double Function(double x) y, double strength, _Wave w, {double drift = 0}) {
     if (strength <= .005) return;
-    final dot = Paint()..color = colors.foam.withValues(alpha: .7 * strength);
-    for (final (x, back, r) in _froth) {
-      final at = x * size.width;
-      canvas.drawCircle(Offset(at, y(at) - back), r * (.5 + .5 * strength), dot);
+    double at(double x) => y(x) - drift;
+    _stroke(canvas, _line(size, at), 10 * strength, .16 * strength);
+
+    final band = Path()..moveTo(0, at(0));
+    for (var x = 6.0; x <= size.width + 6; x += 6) {
+      band.lineTo(x, at(x));
     }
-    final line = _line(size, y);
-    _stroke(canvas, line, 12 * strength, .28 * strength);
-    _stroke(canvas, line, 1 + 2.2 * strength, .92 * strength);
+    for (var x = size.width + 6; x >= 0; x -= 6) {
+      band.lineTo(x, at(x) - (2 + 13 * _clump(x, w)) * strength);
+    }
+    canvas.drawPath(band..close(), Paint()..color = colors.foam.withValues(alpha: .5 * strength));
+
+    final dots = [<Offset>[], <Offset>[], <Offset>[]];
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .9
+      ..color = colors.foam.withValues(alpha: .6 * strength);
+    for (final b in _bubbles[w.i]) {
+      final x = b.x * size.width, clump = _clump(x, w);
+      if (b.life > strength * (.3 + .7 * clump)) continue;
+      // The lace stretches further back behind a clump.
+      final spot = Offset(x, at(x) - b.back * (.6 + .4 * clump));
+      b.size == 3 ? canvas.drawCircle(spot, b.r, ring) : dots[b.size].add(spot);
+    }
+    for (var s = 0; s < dots.length; s++) {
+      if (dots[s].isEmpty) continue;
+      canvas.drawPoints(
+        PointMode.points,
+        dots[s],
+        Paint()
+          ..color = colors.foam.withValues(alpha: _bubbleAlpha[s] * (.5 + .5 * strength))
+          ..strokeWidth = _bubbleRadius[s] * 2
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    // The bright edge, broken where the foam is thin, more so as it fades.
+    final edge = Path();
+    var drawing = false;
+    for (var x = 0.0; x <= size.width + 6; x += 6) {
+      if (_clump(x, w) < .2 + .6 * (1 - strength)) {
+        drawing = false;
+      } else {
+        drawing ? edge.lineTo(x, at(x)) : edge.moveTo(x, at(x));
+        drawing = true;
+      }
+    }
+    _stroke(canvas, edge, 1 + 1.8 * strength, .9 * strength);
   }
 
   /// Each crab where it has got to, on the dry sand below the longest wave's reach with the sea resting, so no wave washes over one;
@@ -870,7 +946,7 @@ class _SeaPainter extends CustomPainter {
     final sand = (1 - math.max(edge, rest)).clamp(0.0, 1.0) / (1 - _reachAtEdge);
     final waves = <_Wave>[
       for (var i = 0; i < _reach.length; i++)
-        if ((hidden & (1 << i)) == 0) (seed: i * 2.4 + .6, p: (flow + i / _reach.length) % 1, reach: _reach[i] * h * sand),
+        if ((hidden & (1 << i)) == 0) (seed: i * 2.4 + .6, p: (flow + i / _reach.length) % 1, reach: _reach[i] * h * sand, i: i),
     ]..sort((a, b) => b.p.compareTo(a.p)); // The one drawing back goes under the one coming in.
 
     // How far each has drawn back, 0 until it turns.
@@ -920,14 +996,21 @@ class _SeaPainter extends CustomPainter {
 
     for (final w in waves) {
       final drawn = back(w);
+      canvas.save();
+      // Each wave that set off after it washes its foam away as far as it has come, for good: drawing back, it leaves none behind.
+      for (final v in waves) {
+        if (v.p < w.p) canvas.clipPath(_below(size, (x) => _front(x, edgeY, v, held: true)));
+      }
       if (w.p < _turn) {
         // Coming in: the crest forms out at sea, its foam gathering as it nears the shore. Held, so the stretches that arrive first wait there.
-        _foam(canvas, size, (x) => _front(x, edgeY, w, held: true), _smooth(_run(w.p) / .4) * calm);
+        _foam(canvas, size, (x) => _front(x, edgeY, w, held: true), _smooth(_run(w.p) / .4) * calm, w);
       } else {
-        // Drawing back: the foam stays where the wave reached and fades into the sand; the water leaves with only a thin edge.
-        _foam(canvas, size, (x) => _front(x, edgeY, w, held: true), (1 - drawn) * (1 - drawn) * calm);
+        // Drawing back: the foam stays near where the wave reached, slipping back a little with the water and breaking up into the
+        // sand; the water leaves with only a thin edge.
+        _foam(canvas, size, (x) => _front(x, edgeY, w, held: true), (1 - drawn) * (1 - drawn) * calm, w, drift: 12 * Curves.easeOut.transform(drawn));
         _stroke(canvas, _line(size, (x) => _front(x, edgeY, w)), 1.4, .4 * _smooth(drawn / .12) * (1 - drawn) * calm);
       }
+      canvas.restore();
     }
   }
 
