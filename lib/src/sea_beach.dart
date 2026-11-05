@@ -504,22 +504,22 @@ class _SandPainter extends CustomPainter {
 typedef _Bubble = ({double x, double back, int size, double r, double life});
 
 /// The dots' radii and brightness, by size: the small ones packed and bright, the big ones softer.
-const _bubbleRadius = [.7, 1.2, 1.9];
+const _bubbleRadius = [.8, 1.4, 2.2];
 const _bubbleAlpha = [.9, .75, .6];
 
 /// Each wave's own bubbles, so no two waves leave the same lace: most close to the edge, fewer further back.
 final List<List<_Bubble>> _bubbles = [for (var w = 0; w < _reach.length; w++) _lace(math.Random(11 + w * 31))];
 
 List<_Bubble> _lace(math.Random r) => [
-  for (var i = 0; i < 320; i++)
+  for (var i = 0; i < 440; i++)
     () {
       final roll = r.nextDouble();
       final size = roll < .5 ? 0 : (roll < .8 ? 1 : (roll < .93 ? 2 : 3));
       return (
         x: r.nextDouble(),
-        back: 1 + math.pow(r.nextDouble(), 1.8).toDouble() * (size == 3 ? 24 : 34),
+        back: 1 + math.pow(r.nextDouble(), 1.8).toDouble() * (size == 3 ? 36 : 50),
         size: size,
-        r: 2.2 + r.nextDouble() * 2.8,
+        r: 2.6 + r.nextDouble() * 3.4,
         life: .65 * r.nextDouble() + .35 * size / 3,
       );
     }(),
@@ -656,16 +656,18 @@ class _SeaPainter extends CustomPainter {
   void _foam(Canvas canvas, Size size, double Function(double x) y, double strength, _Wave w, {double drift = 0}) {
     if (strength <= .005) return;
     double at(double x) => y(x) - drift;
-    _stroke(canvas, _line(size, at), 10 * strength, .16 * strength);
+    _stroke(canvas, _line(size, at), 16 * strength, .2 * strength);
 
+    // Back along the same points it went out on, so its ends are square, not cut on a slant.
+    final xs = [for (var x = 0.0; x <= size.width + 6; x += 6) x];
     final band = Path()..moveTo(0, at(0));
-    for (var x = 6.0; x <= size.width + 6; x += 6) {
+    for (final x in xs.skip(1)) {
       band.lineTo(x, at(x));
     }
-    for (var x = size.width + 6; x >= 0; x -= 6) {
-      band.lineTo(x, at(x) - (2 + 13 * _clump(x, w)) * strength);
+    for (final x in xs.reversed) {
+      band.lineTo(x, at(x) - (5 + 22 * _clump(x, w)) * strength);
     }
-    canvas.drawPath(band..close(), Paint()..color = colors.foam.withValues(alpha: .5 * strength));
+    canvas.drawPath(band..close(), Paint()..color = colors.foam.withValues(alpha: .6 * strength));
 
     final dots = [<Offset>[], <Offset>[], <Offset>[]];
     final ring = Paint()
@@ -702,7 +704,7 @@ class _SeaPainter extends CustomPainter {
         drawing = true;
       }
     }
-    _stroke(canvas, edge, 1 + 1.8 * strength, .9 * strength);
+    _stroke(canvas, edge, 1.4 + 2.4 * strength, .95 * strength);
   }
 
   /// Each crab where it has got to, on the dry sand below the longest wave's reach with the sea resting, so no wave washes over one;
@@ -959,34 +961,23 @@ class _SeaPainter extends CustomPainter {
 
     _crabs(canvas, size);
 
-    // The waves: a thin sheet of clear water over the sand, under the open sea, which ends in the same colour, so no seam shows; thinnest
-    // at its front, with the sand showing through.
+    // The open sea: deep out at the top, turning lighter towards the shore, and the shore's colour past it.
+    final water = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [melted(colors.deep), melted(colors.mid), melted(colors.shallow), shore],
+        stops: SeaBeachPalette.seaStops,
+      ).createShader(Rect.fromLTRB(0, 0, size.width, math.max(edgeY + 14, 1)));
+
+    // The waves: a sheet of water over the sand, under the open sea, in the sea's own paint, so where the sea's wavy edge crosses it
+    // no seam shows. Solid: its front is under the foam.
     for (final w in waves) {
-      final past = (_out + w.reach) * _run(w.p) - _out;
-      if (past < -40) continue;
-      canvas.drawPath(
-        _water(size, (x) => _front(x, edgeY, w)),
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [shore, shore.withValues(alpha: .5)],
-          ).createShader(Rect.fromLTRB(0, edgeY, size.width, edgeY + math.max(past, 1) + 24)),
-      );
+      if ((_out + w.reach) * _run(w.p) - _out < -40) continue;
+      canvas.drawPath(_water(size, (x) => _front(x, edgeY, w)), water);
     }
 
-    // The open sea: deep out at the top, turning lighter towards the shore.
-    final sea = Rect.fromLTRB(0, 0, size.width, math.max(edgeY + 14, 1));
-    canvas.drawPath(
-      _water(size, (x) => _edge(x, edgeY, 0)),
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [melted(colors.deep), melted(colors.mid), melted(colors.shallow), shore],
-          stops: SeaBeachPalette.seaStops,
-        ).createShader(sea),
-    );
+    canvas.drawPath(_water(size, (x) => _edge(x, edgeY, 0)), water);
 
     // Swells rolling in towards the shore.
     for (var i = 0; i < 3; i++) {
