@@ -87,9 +87,14 @@ class SeaBeachPalette {
     required this.speck,
     required this.wet,
     required this.foam,
+    required this.crab,
+    required this.crabDark,
   });
 
   final Color deep, mid, shallow, shore, sandNear, sandFar, grain, speck, wet, foam;
+
+  /// The little crabs on the sand: their shells, and their legs, claws and eyes.
+  final Color crab, crabDark;
 
   /// The open sea's colours, from out deep to the shore, at [seaStops].
   List<Color> get sea => [deep, mid, shallow, shore];
@@ -108,6 +113,8 @@ class SeaBeachPalette {
     speck: Color(0xFF6B4F2A),
     wet: Color(0x73A98A5A),
     foam: Color(0xFFFFFFFF),
+    crab: Color(0xFFF2762E),
+    crabDark: Color(0xFFC4521C),
   );
 
   /// The same beach by moonlight.
@@ -122,6 +129,8 @@ class SeaBeachPalette {
     speck: Color(0xFF8D8C96),
     wet: Color(0x80101014),
     foam: Color(0xFFF0DCE0),
+    crab: Color(0xFFC8643C),
+    crabDark: Color(0xFF8E3F22),
   );
 
   @override
@@ -136,21 +145,26 @@ class SeaBeachPalette {
       other.grain == grain &&
       other.speck == speck &&
       other.wet == wet &&
-      other.foam == foam;
+      other.foam == foam &&
+      other.crab == crab &&
+      other.crabDark == crabDark;
 
   @override
-  int get hashCode => Object.hash(deep, mid, shallow, shore, sandNear, sandFar, grain, speck, wet, foam);
+  int get hashCode => Object.hash(deep, mid, shallow, shore, sandNear, sandFar, grain, speck, wet, foam, crab, crabDark);
 }
 
 /// A beach seen from above, filling its place: the sea at the top, swells rolling in, waves washing up the sand one after another and
-/// leaving it wet. [controller] moves the sea. With [meltInto], the sea's colours melt into it as the sea comes past its resting place
+/// leaving it wet, and now and then a little crab coming out of the sand for a walk. [controller] moves the sea. With [meltInto], the sea's colours melt into it as the sea comes past its resting place
 /// all the way over the beach, and its swells and foam calm. With the platform's reduced motion it stands still and the sea moves at once.
 class SeaBeach extends StatefulWidget {
-  const SeaBeach({super.key, required this.controller, this.palette = SeaBeachPalette.day, this.meltInto});
+  const SeaBeach({super.key, required this.controller, this.palette = SeaBeachPalette.day, this.meltInto, this.crabsClearOf = 0});
 
   final SeaBeachController controller;
   final SeaBeachPalette palette;
   final Color? meltInto;
+
+  /// How far up from the bottom no crab comes, in pixels: the height of what sits over the beach there, such as buttons.
+  final double crabsClearOf;
 
   @override
   State<SeaBeach> createState() => _SeaBeachState();
@@ -236,9 +250,7 @@ class _SeaBeachState extends State<SeaBeach> with SingleTickerProviderStateMixin
         fit: StackFit.expand,
         children: [
           // The sand never changes, so it is drawn once into an image and that is painted.
-          RepaintBoundary(
-            child: CustomPaint(painter: _SandPainter(widget.palette, MediaQuery.devicePixelRatioOf(context))),
-          ),
+          RepaintBoundary(child: CustomPaint(painter: _SandPainter(widget.palette, MediaQuery.devicePixelRatioOf(context)))),
           RepaintBoundary(
             child: AnimatedBuilder(
               animation: Listenable.merge([_edge, _Waves.instance]),
@@ -250,6 +262,9 @@ class _SeaBeachState extends State<SeaBeach> with SingleTickerProviderStateMixin
                   colors: widget.palette,
                   meltInto: widget.meltInto,
                   hidden: _hidden,
+                  crabs: _still ? const [] : _Waves.instance.crabs,
+                  time: _Waves.instance.time,
+                  crabsClearOf: widget.crabsClearOf,
                 ),
               ),
             ),
@@ -283,12 +298,30 @@ class _Waves extends ChangeNotifier {
   /// How far the waves have gone round since a fresh round began, until all of them have started a new one; null the rest of the time.
   double? since;
 
+  /// Seconds the clock has ticked, for the crabs.
+  double time = 0;
+
+  /// The crabs out on the sand, on every beach alike; never more than two.
+  final crabs = <_Crab>[];
+
+  final _random = math.Random();
+  late double _nextCrab = _soon;
+
+  double get _soon => time + 3 + _random.nextDouble() * 4;
+
   void _tick(Duration elapsed) {
-    final step = (elapsed - _last).inMicroseconds / _round.inMicroseconds;
+    final dt = elapsed - _last;
+    final step = dt.inMicroseconds / _round.inMicroseconds;
     _last = elapsed;
     flow = (flow + step) % 1;
     final went = since;
     if (went != null) since = went + step < 1 ? went + step : null;
+    time += dt.inMicroseconds / Duration.microsecondsPerSecond;
+    crabs.removeWhere((c) => time - c.born > c.life);
+    if (time >= _nextCrab) {
+      if (crabs.length < 2) crabs.add(_Crab.at(time, _random));
+      _nextCrab = time + 6 + _random.nextDouble() * 8;
+    }
     notifyListeners();
   }
 
@@ -306,8 +339,41 @@ class _Waves extends ChangeNotifier {
   }
 
   void leave() {
-    if (--_followers == 0) _ticker.stop();
+    if (--_followers > 0) return;
+    _ticker.stop();
+    // Back on a beach later, no crab is caught halfway out.
+    crabs.clear();
+    _nextCrab = _soon;
   }
+}
+
+/// A little crab: it digs up out of its hole in the dry sand, scuttles sideways a way, stops and waves its claws, scuttles on to
+/// somewhere new and digs itself a fresh hole there; each hole fills in after it. Where, as parts of the dry sand; how far, in
+/// pixels.
+class _Crab {
+  _Crab.at(this.born, math.Random r)
+    : x = .08 + r.nextDouble() * .84,
+      y = r.nextDouble(),
+      dx = (r.nextBool() ? 1 : -1) * (22 + r.nextDouble() * 34),
+      on = (r.nextBool() ? 1 : -1) * (22 + r.nextDouble() * 34),
+      walk = 1 + r.nextDouble() * .6,
+      pause = .6 + r.nextDouble() * .8,
+      burstsOut = 2 + r.nextInt(2),
+      burstsOn = 2 + r.nextInt(2);
+
+  /// [dx], the first walk; [on], the second, to where it digs in.
+  final double born, x, y, dx, on, walk, pause;
+
+  /// Real crabs scuttle in a few quick dashes with a breath between, each walk its own number.
+  final int burstsOut, burstsOn;
+
+  /// Digging out, and digging back down.
+  static const emerge = .8;
+
+  /// The hole filling in once it has gone.
+  static const fill = .5;
+
+  double get life => emerge * 2 + walk * 2 + pause + fill;
 }
 
 /// How far down the beach each wave reaches past the sea's edge with the sea at 30%, as parts of the height; less as the sea comes further down.
@@ -352,7 +418,12 @@ class _SandPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final image = _image(size);
-    canvas.drawImageRect(image, Offset.zero & Size(image.width.toDouble(), image.height.toDouble()), Rect.fromLTWH(0, 0, image.width / ratio, image.height / ratio), Paint());
+    canvas.drawImageRect(
+      image,
+      Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+      Rect.fromLTWH(0, 0, image.width / ratio, image.height / ratio),
+      Paint(),
+    );
   }
 
   void _draw(Canvas canvas, Size size) {
@@ -400,7 +471,17 @@ final List<(double, double, double)> _froth = () {
 typedef _Wave = ({double p, double seed, double reach});
 
 class _SeaPainter extends CustomPainter {
-  const _SeaPainter({required this.edge, required this.rest, required this.flow, required this.colors, this.meltInto, this.hidden = 0});
+  const _SeaPainter({
+    required this.edge,
+    required this.rest,
+    required this.flow,
+    required this.colors,
+    this.meltInto,
+    this.hidden = 0,
+    this.crabs = const [],
+    this.time = 0,
+    this.crabsClearOf = 0,
+  });
 
   /// Where the sea's edge is, as a part of the height ([SeaBeachController]).
   final double edge;
@@ -415,6 +496,20 @@ class _SeaPainter extends CustomPainter {
 
   /// The waves not drawn, a bit each.
   final int hidden;
+
+  final List<_Crab> crabs;
+
+  /// The wave clock's seconds, where the crabs are along their walks.
+  final double time;
+
+  /// [SeaBeach.crabsClearOf].
+  final double crabsClearOf;
+
+  /// A crab's shell width.
+  static const _crabSize = 18.0;
+
+  /// How far a crab's body goes in one full cycle of its legs: its feet stay put on the sand instead of sliding.
+  static const _stride = _crabSize * .26;
 
   /// A wave's share of its round spent coming in, from out at sea to the top of the sand; the rest, about 9 s, it slides back.
   static const _turn = .38;
@@ -496,6 +591,172 @@ class _SeaPainter extends CustomPainter {
     _stroke(canvas, line, 1 + 2.2 * strength, .92 * strength);
   }
 
+  /// Each crab where it has got to, on the dry sand below the longest wave's reach with the sea resting, so no wave washes over one;
+  /// the sea coming further down covers them, drawn over them.
+  void _crabs(Canvas canvas, Size size) {
+    if (crabs.isEmpty) return;
+    final h = size.height;
+    final top = h * rest + _reach.reduce(math.max) * h * (1 - rest) / (1 - _reachAtEdge) + 30;
+    // Clear of what sits at the bottom: a crab's claws and feet reach most of its size below its hole.
+    final bottom = h - math.max(30.0, crabsClearOf + _crabSize);
+    if (bottom <= top) return;
+    for (final c in crabs) {
+      final hole = Offset(c.x * size.width, top + c.y * (bottom - top));
+      // Kept on the screen: a walk that would take it off a side goes the other way.
+      double onScreen(double from, double by) => from + by < _crabSize || from + by > size.width - _crabSize ? -by : by;
+      final dx = onScreen(hole.dx, c.dx);
+      _crab(canvas, hole, dx, onScreen(hole.dx + dx, c.on), c, time - c.born);
+    }
+  }
+
+  /// [t] of a walk made in [n] dashes, each easing off before the next: how far along it is, and how fast it's going, 0 to 1.
+  static (double, double) _scuttle(double t, int n) {
+    const moving = .78;
+    final at = math.min(t * n, n - 1e-6);
+    final dash = at.floor();
+    final local = math.min((at - dash) / moving, 1.0);
+    return ((dash + Curves.easeInOut.transform(local)) / n, local < 1 ? math.sin(math.pi * local) : 0.0);
+  }
+
+  void _crab(Canvas canvas, Offset hole, double dx, double on, _Crab c, double a) {
+    const s = _crabSize, e = _Crab.emerge, f = _Crab.fill;
+    final w = c.walk, outAt = e + w, pauseAt = outAt + c.pause, backAt = pauseAt + w, goneAt = backAt + e;
+    // x: how far it has come from its first hole. sink: how far down in a hole, 1 out of sight.
+    var x = 0.0, speed = 0.0, walking = false, heading = dx.sign, sink = 0.0, open = 0.0;
+    if (a < e) {
+      sink = 1 - Curves.easeOutCubic.transform(a / e);
+    } else if (a < outAt) {
+      final (along, v) = _scuttle((a - e) / w, c.burstsOut);
+      x = dx * along;
+      speed = v;
+      walking = true;
+    } else if (a < pauseAt) {
+      x = dx;
+      open = math.sin(math.pi * (a - outAt) / c.pause);
+    } else if (a < backAt) {
+      final (along, v) = _scuttle((a - pauseAt) / w, c.burstsOn);
+      x = dx + on * along;
+      speed = v;
+      walking = true;
+      heading = on.sign;
+    } else {
+      x = dx + on;
+      heading = on.sign;
+      sink = a < goneAt ? Curves.easeInCubic.transform((a - backAt) / e) : 1;
+    }
+    final digging = sink > 0 && sink < 1;
+    // The hole it came out of opens as it digs up and fills in once it has walked off; the new one opens as it digs down and
+    // fills in after it.
+    final first = a < .3 ? a / .3 : (a < outAt ? 1.0 : 1 - (a - outAt) / f);
+    final last = a < backAt ? 0.0 : (a < goneAt ? math.min(1.0, (a - backAt) / .3) : 1 - (a - goneAt) / f);
+    final newHole = hole + Offset(dx + on, 0);
+    for (final (at, opened) in [(hole, first), (newHole, last)]) {
+      if (opened > 0) _hole(canvas, at, opened);
+    }
+    final holeRect = Rect.fromCenter(center: Offset.zero, width: s * 1.05 * (a < e ? first : last), height: s * .42 * (a < e ? first : last));
+    if (digging) _flungSand(canvas, a < e ? hole : newHole, a, 1 - (2 * sink - 1).abs());
+    if (sink >= 1) return;
+    // The legs' cycle follows the ground covered, there and back, so a planted foot stays where it is; digging, they churn.
+    final covered = a < pauseAt ? x.abs() : dx.abs() + (x - dx).abs();
+    final cycle = walking ? covered / _stride : (digging ? a * 7 : 0.0);
+    final pace = walking ? speed : (digging ? 1.0 : 0.0);
+    // Each step lifts the body a little and rocks it; digging, it shuffles side to side as it works itself in or out.
+    final shuffle = digging ? math.sin(a * 36) * s * .05 : 0.0;
+    final down = Offset(shuffle, sink * s * .8);
+    final body = down + Offset(0, -s * .04 * pace * (.5 - .5 * math.cos(4 * math.pi * cycle)));
+    final rock = pace * (heading * .05 * speed + .04 * math.sin(2 * math.pi * cycle));
+    canvas
+      ..save()
+      ..translate(hole.dx + x, hole.dy);
+    // In the hole, what has gone below the sand is hidden: only what is above the ground or inside the hole's mouth shows.
+    if (sink > 0) {
+      canvas.clipPath(
+        Path()
+          ..addRect(Rect.fromLTRB(-s * 4, -s * 4, s * 4, 0))
+          ..addOval(holeRect),
+      );
+    }
+    final upper = Paint()
+      ..color = colors.crabDark
+      ..strokeWidth = s * .085
+      ..strokeCap = StrokeCap.round;
+    final lower = Paint()
+      ..color = colors.crabDark
+      ..strokeWidth = s * .06
+      ..strokeCap = StrokeCap.round;
+    // Four jointed legs a side, in two sets that take turns, as a crab's do: one set planted and pushing while the other lifts and
+    // reaches the way it's going. In the hole they fold in.
+    for (final side in const [-1.0, 1.0]) {
+      for (var i = 0; i < 4; i++) {
+        final root = Offset(side * s * .3, (i - 1.5) * s * .12);
+        final hip = body + root;
+        final angle = (side > 0 ? 0 : math.pi) + side * ((i - 1.5) * .45 - .15);
+        final phase = (cycle + (i + (side > 0 ? 1 : 0)) % 2 * .5) % 1;
+        final planted = phase < .5;
+        // Where the foot is in its step, in strides: back under the body while planted, forward again in the air.
+        final step = pace > 0 ? (planted ? .25 - phase : phase - .75) : 0.0;
+        final raise = pace > 0 && !planted ? math.sin(math.pi * (phase - .5) * 2) * math.min(1.0, pace * 3) : 0.0;
+        final reach = s * .5 * (1 - .15 * raise) * (1 - .45 * sink);
+        final foot = down + root + Offset(math.cos(angle), math.sin(angle)) * reach + Offset(heading * step * _stride, -raise * s * .1);
+        // The knee stands up above the line from hip to foot, higher while the leg is in the air.
+        final knee = Offset.lerp(hip, foot, .45)! + Offset(side * s * .03, -s * (.14 + .06 * raise));
+        canvas
+          ..drawLine(hip, knee, upper)
+          ..drawLine(knee, foot, lower);
+      }
+    }
+    // The shadow stays on the sand while the body bobs, and goes with it into the hole.
+    canvas.drawOval(Rect.fromCenter(center: Offset(0, s * .08), width: s * .86 * (1 - sink), height: s * .62 * (1 - sink)), Paint()..color = colors.wet);
+    canvas
+      ..save()
+      ..translate(body.dx, body.dy)
+      ..rotate(rock);
+    for (final side in const [-1.0, 1.0]) {
+      // A claw held up in front, nodding with its steps; stopped, the two wave in turn, opening wide.
+      final wave = open * (.6 + .4 * math.sin(a * 9 + (side > 0 ? math.pi : 0)));
+      final nod = pace * s * .03 * math.sin(2 * math.pi * cycle + (side > 0 ? math.pi : 0));
+      final claw = Offset(side * (s * .36 + wave * s * .12), s * .48 - wave * s * .14 + nod);
+      final elbow = Offset(side * s * .4, s * .3 - wave * s * .08);
+      canvas
+        ..drawLine(Offset(side * s * .2, s * .2), elbow, upper)
+        ..drawLine(elbow, claw, upper)
+        ..drawCircle(claw, s * .15, Paint()..color = colors.crab)
+        // The pincer's gap, wider as it opens.
+        ..drawLine(claw, claw + Offset(side * s * .02, s * (.1 + .06 * wave)), lower..strokeWidth = s * (.03 + .03 * wave));
+      lower.strokeWidth = s * .06;
+    }
+    canvas
+      ..drawOval(Rect.fromCenter(center: Offset.zero, width: s * .8, height: s * .56), Paint()..color = colors.crab)
+      ..drawOval(Rect.fromCenter(center: Offset(0, -s * .08), width: s * .46, height: s * .24), Paint()..color = colors.foam.withValues(alpha: .18));
+    for (final side in const [-1.0, 1.0]) {
+      final eye = Offset(side * s * .14, s * .26);
+      canvas
+        ..drawLine(Offset(side * s * .1, s * .18), eye, lower)
+        ..drawCircle(eye, s * .075, Paint()..color = colors.foam)
+        ..drawCircle(eye, s * .04, Paint()..color = colors.crabDark);
+    }
+    canvas
+      ..restore()
+      ..restore();
+  }
+
+  void _hole(Canvas canvas, Offset at, double open) => canvas.drawOval(
+    Rect.fromCenter(center: at, width: _crabSize * 1.05 * open, height: _crabSize * .42 * open),
+    Paint()..color = colors.speck.withValues(alpha: .55),
+  );
+
+  /// Grains thrown up out of the hole as a crab digs, [amount] 0 to 1: each flies out to a side in an arc and fades as it lands.
+  void _flungSand(Canvas canvas, Offset hole, double a, double amount) {
+    const s = _crabSize;
+    final paint = Paint();
+    for (var k = 0; k < 6; k++) {
+      final side = k.isEven ? 1.0 : -1.0;
+      final t = (a * 2.6 + k * .37) % 1;
+      final spot = hole + Offset(side * (s * .3 + t * s * (.7 + k * .08)), -math.sin(math.pi * t) * s * (.45 + k % 3 * .12));
+      canvas.drawCircle(spot, s * .045, paint..color = colors.speck.withValues(alpha: .8 * amount * (1 - t)));
+    }
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final h = size.height;
@@ -517,11 +778,10 @@ class _SeaPainter extends CustomPainter {
 
     // The sand the waves have wet, darkest just after they turn back, drying as they go.
     for (final w in waves) {
-      canvas.drawPath(
-        _water(size, (x) => _front(x, edgeY, w, held: true) + 6),
-        Paint()..color = colors.wet.withValues(alpha: colors.wet.a * (1 - back(w))),
-      );
+      canvas.drawPath(_water(size, (x) => _front(x, edgeY, w, held: true) + 6), Paint()..color = colors.wet.withValues(alpha: colors.wet.a * (1 - back(w))));
     }
+
+    _crabs(canvas, size);
 
     // The waves: a thin sheet of clear water over the sand, under the open sea, which ends in the same colour, so no seam shows; thinnest
     // at its front, with the sand showing through.
@@ -573,5 +833,12 @@ class _SeaPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SeaPainter old) =>
-      old.edge != edge || old.rest != rest || old.flow != flow || old.colors != colors || old.meltInto != meltInto || old.hidden != hidden;
+      old.edge != edge ||
+      old.rest != rest ||
+      old.flow != flow ||
+      old.colors != colors ||
+      old.meltInto != meltInto ||
+      old.hidden != hidden ||
+      old.time != time ||
+      old.crabsClearOf != crabsClearOf;
 }
