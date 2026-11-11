@@ -157,7 +157,7 @@ class SeaBeachPalette {
 /// leaving it wet, and now and then a little crab coming out of the sand for a walk. [controller] moves the sea. With [meltInto], the sea's colours melt into it as the sea comes past its resting place
 /// all the way over the beach, and its swells and foam calm. With the platform's reduced motion it stands still and the sea moves at once.
 class SeaBeach extends StatefulWidget {
-  const SeaBeach({super.key, required this.controller, this.palette = SeaBeachPalette.day, this.meltInto, this.crabsClearOf = 0});
+  const SeaBeach({super.key, required this.controller, this.palette = SeaBeachPalette.day, this.meltInto, this.crabsClearOf = 0, this.waveFrom = 110});
 
   final SeaBeachController controller;
   final SeaBeachPalette palette;
@@ -165,6 +165,9 @@ class SeaBeach extends StatefulWidget {
 
   /// How far up from the bottom no crab comes, in pixels: the height of what sits over the beach there, such as buttons.
   final double crabsClearOf;
+
+  /// How far out at sea a wave starts to build, in pixels above the sea's edge, under the surface of the picture until its crest forms.
+  final double waveFrom;
 
   @override
   State<SeaBeach> createState() => _SeaBeachState();
@@ -265,6 +268,7 @@ class _SeaBeachState extends State<SeaBeach> with SingleTickerProviderStateMixin
                   crabs: _still ? const [] : _Waves.instance.crabs,
                   time: _Waves.instance.time,
                   crabsClearOf: widget.crabsClearOf,
+                  out: widget.waveFrom,
                 ),
               ),
             ),
@@ -539,6 +543,7 @@ class _SeaPainter extends CustomPainter {
     this.crabs = const [],
     this.time = 0,
     this.crabsClearOf = 0,
+    this.out = 110,
   });
 
   /// Where the sea's edge is, as a part of the height ([SeaBeachController]).
@@ -572,8 +577,8 @@ class _SeaPainter extends CustomPainter {
   /// A wave's share of its round spent coming in, from out at sea to the top of the sand; the rest, about 9 s, it slides back.
   static const _turn = .38;
 
-  /// How far out at sea a wave starts to build, under the surface of the picture until its crest forms.
-  static const _out = 110.0;
+  /// [SeaBeach.waveFrom].
+  final double out;
 
   static final _comeIn = const Cubic(.35, 0, .25, 1);
 
@@ -596,7 +601,7 @@ class _SeaPainter extends CustomPainter {
     final run = held ? (at < 0 ? 0.0 : (at >= _turn ? 1.0 : _run(at))) : _run(at % 1);
     // Its outline changes only as it travels: stopped at the top of the sand it stays still, and so do its foam and wet mark.
     final seed = w.seed + run * 1.2;
-    return edge - _out + (_out + w.reach) * run + math.sin(x / 70 + seed) * 9 + math.sin(x / 29 + seed * 2.3) * 4 + math.sin(x / 13 + seed * 3.1) * 1.4;
+    return edge - out + (out + w.reach) * run + math.sin(x / 70 + seed) * 9 + math.sin(x / 29 + seed * 2.3) * 4 + math.sin(x / 13 + seed * 3.1) * 1.4;
   }
 
   /// The open sea's surface: no line on it is straight, and it shifts slowly. Whole turns of [flow], so the loop has no seam.
@@ -973,7 +978,7 @@ class _SeaPainter extends CustomPainter {
     // The waves: a sheet of water over the sand, under the open sea, in the sea's own paint, so where the sea's wavy edge crosses it
     // no seam shows. Solid: its front is under the foam.
     for (final w in waves) {
-      if ((_out + w.reach) * _run(w.p) - _out < -40) continue;
+      if ((out + w.reach) * _run(w.p) - out < -40) continue;
       canvas.drawPath(_water(size, (x) => _front(x, edgeY, w)), water);
     }
 
@@ -1009,6 +1014,7 @@ class _SeaPainter extends CustomPainter {
   bool shouldRepaint(_SeaPainter old) =>
       old.edge != edge ||
       old.rest != rest ||
+      old.out != out ||
       old.flow != flow ||
       old.colors != colors ||
       old.meltInto != meltInto ||
