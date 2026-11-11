@@ -580,6 +580,10 @@ class _SeaPainter extends CustomPainter {
   /// [SeaBeach.waveFrom].
   final double out;
 
+  /// How far apart, in pixels, the points along a wavy line are: close enough that its curves stay smooth, with no corners showing
+  /// as the sea moves.
+  static const _dx = 2.0;
+
   static final _comeIn = const Cubic(.35, 0, .25, 1);
 
   /// How far along its way a wave at [p] of its round is, 0 out at sea to 1 at the top of the sand: gathering speed, then slowing to a
@@ -613,7 +617,7 @@ class _SeaPainter extends CustomPainter {
   /// Everything above the line [y].
   Path _water(Size size, double Function(double x) y) {
     final path = Path()..moveTo(0, -40);
-    for (var x = 0.0; x <= size.width + 6; x += 6) {
+    for (var x = 0.0; x <= size.width + 6; x += _dx) {
       path.lineTo(x, y(x));
     }
     return path
@@ -624,7 +628,7 @@ class _SeaPainter extends CustomPainter {
   /// Everything below the line [y].
   Path _below(Size size, double Function(double x) y) {
     final path = Path()..moveTo(0, size.height + 40);
-    for (var x = 0.0; x <= size.width + 6; x += 6) {
+    for (var x = 0.0; x <= size.width + 6; x += _dx) {
       path.lineTo(x, y(x));
     }
     return path
@@ -634,7 +638,7 @@ class _SeaPainter extends CustomPainter {
 
   Path _line(Size size, double Function(double x) y) {
     final path = Path()..moveTo(0, y(0));
-    for (var x = 6.0; x <= size.width + 6; x += 6) {
+    for (var x = _dx; x <= size.width + 6; x += _dx) {
       path.lineTo(x, y(x));
     }
     return path;
@@ -664,7 +668,7 @@ class _SeaPainter extends CustomPainter {
     _stroke(canvas, _line(size, at), 16 * strength, .2 * strength);
 
     // Back along the same points it went out on, so its ends are square, not cut on a slant.
-    final xs = [for (var x = 0.0; x <= size.width + 6; x += 6) x];
+    final xs = [for (var x = 0.0; x <= size.width + 6; x += _dx) x];
     final band = Path()..moveTo(0, at(0));
     for (final x in xs.skip(1)) {
       band.lineTo(x, at(x));
@@ -701,7 +705,7 @@ class _SeaPainter extends CustomPainter {
     // The bright edge, broken where the foam is thin, more so as it fades.
     final edge = Path();
     var drawing = false;
-    for (var x = 0.0; x <= size.width + 6; x += 6) {
+    for (var x = 0.0; x <= size.width + 6; x += _dx) {
       if (_clump(x, w) < .2 + .6 * (1 - strength)) {
         drawing = false;
       } else {
