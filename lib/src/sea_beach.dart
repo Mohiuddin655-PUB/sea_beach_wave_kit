@@ -580,9 +580,9 @@ class _SeaPainter extends CustomPainter {
   /// [SeaBeach.waveFrom].
   final double out;
 
-  /// How far apart, in pixels, the points along a wavy line are: close enough that its curves stay smooth, with no corners showing
-  /// as the sea moves.
-  static const _dx = 2.0;
+  /// How far apart, in pixels, the points along a wavy line are. They are joined by curves, so no corners show; closer points made
+  /// the phone's renderer draw the edges in little steps.
+  static const _dx = 8.0;
 
   static final _comeIn = const Cubic(.35, 0, .25, 1);
 
@@ -614,34 +614,30 @@ class _SeaPainter extends CustomPainter {
     return base + math.sin(x / 70 + seed + turn) * 9 + math.sin(x / 29 + seed * 2.3 - turn) * 4 + math.sin(x / 13 + seed * 3.1 + turn * 2) * 1.4;
   }
 
-  /// Everything above the line [y].
-  Path _water(Size size, double Function(double x) y) {
-    final path = Path()..moveTo(0, -40);
-    for (var x = 0.0; x <= size.width + 6; x += _dx) {
-      path.lineTo(x, y(x));
-    }
-    return path
-      ..lineTo(size.width + 6, -40)
+  /// Where the points along a wavy line are, across the screen and a little past its end.
+  static List<double> _xs(Size size) => [for (var x = 0.0; x < size.width + 6 + _dx; x += _dx) x];
+
+  /// The line [y] and everything to [beyond] of it: above it at -40, below it at the screen's height and 40 more.
+  Path _side(Size size, double Function(double x) y, double beyond) {
+    final xs = _xs(size);
+    return Path()
+      ..moveTo(0, beyond)
+      ..addSmooth([for (final x in xs) Offset(x, y(x))])
+      ..lineTo(xs.last, beyond)
       ..close();
   }
+
+  /// Everything above the line [y].
+  Path _water(Size size, double Function(double x) y) => _side(size, y, -40);
 
   /// Everything below the line [y].
-  Path _below(Size size, double Function(double x) y) {
-    final path = Path()..moveTo(0, size.height + 40);
-    for (var x = 0.0; x <= size.width + 6; x += _dx) {
-      path.lineTo(x, y(x));
-    }
-    return path
-      ..lineTo(size.width + 6, size.height + 40)
-      ..close();
-  }
+  Path _below(Size size, double Function(double x) y) => _side(size, y, size.height + 40);
 
   Path _line(Size size, double Function(double x) y) {
-    final path = Path()..moveTo(0, y(0));
-    for (var x = _dx; x <= size.width + 6; x += _dx) {
-      path.lineTo(x, y(x));
-    }
-    return path;
+    final points = [for (final x in _xs(size)) Offset(x, y(x))];
+    return Path()
+      ..moveTo(points.first.dx, points.first.dy)
+      ..addSmooth(points);
   }
 
   void _stroke(Canvas canvas, Path path, double width, double alpha) {
@@ -668,14 +664,11 @@ class _SeaPainter extends CustomPainter {
     _stroke(canvas, _line(size, at), 16 * strength, .2 * strength);
 
     // Back along the same points it went out on, so its ends are square, not cut on a slant.
-    final xs = [for (var x = 0.0; x <= size.width + 6; x += _dx) x];
-    final band = Path()..moveTo(0, at(0));
-    for (final x in xs.skip(1)) {
-      band.lineTo(x, at(x));
-    }
-    for (final x in xs.reversed) {
-      band.lineTo(x, at(x) - (5 + 22 * _clump(x, w)) * strength);
-    }
+    final xs = _xs(size);
+    final band = Path()
+      ..moveTo(0, at(0))
+      ..addSmooth([for (final x in xs) Offset(x, at(x))])
+      ..addSmooth([for (final x in xs.reversed) Offset(x, at(x) - (5 + 22 * _clump(x, w)) * strength)]);
     canvas.drawPath(band..close(), Paint()..color = colors.foam.withValues(alpha: .6 * strength));
 
     final dots = [<Offset>[], <Offset>[], <Offset>[]];
@@ -704,15 +697,20 @@ class _SeaPainter extends CustomPainter {
 
     // The bright edge, broken where the foam is thin, more so as it fades.
     final edge = Path();
-    var drawing = false;
-    for (var x = 0.0; x <= size.width + 6; x += _dx) {
-      if (_clump(x, w) < .2 + .6 * (1 - strength)) {
-        drawing = false;
-      } else {
-        drawing ? edge.lineTo(x, at(x)) : edge.moveTo(x, at(x));
-        drawing = true;
+    var piece = <Offset>[];
+    void endPiece() {
+      if (piece.length > 1) {
+        edge
+          ..moveTo(piece.first.dx, piece.first.dy)
+          ..addSmooth(piece);
       }
+      piece = [];
     }
+
+    for (final x in _xs(size)) {
+      _clump(x, w) < .2 + .6 * (1 - strength) ? endPiece() : piece.add(Offset(x, at(x)));
+    }
+    endPiece();
     _stroke(canvas, edge, 1.4 + 2.4 * strength, .95 * strength);
   }
 
@@ -1025,4 +1023,16 @@ class _SeaPainter extends CustomPainter {
       old.hidden != hidden ||
       old.time != time ||
       old.crabsClearOf != crabsClearOf;
+}
+
+extension on Path {
+  /// On through [points] in a smooth curve: from each midpoint to the next, bending at the point between.
+  void addSmooth(List<Offset> points) {
+    lineTo(points.first.dx, points.first.dy);
+    for (var i = 1; i < points.length - 1; i++) {
+      final mid = Offset.lerp(points[i], points[i + 1], .5)!;
+      quadraticBezierTo(points[i].dx, points[i].dy, mid.dx, mid.dy);
+    }
+    lineTo(points.last.dx, points.last.dy);
+  }
 }
