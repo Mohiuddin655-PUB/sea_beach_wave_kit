@@ -216,9 +216,11 @@ class _SeaBeachState extends State<SeaBeach> with SingleTickerProviderStateMixin
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final moving = !_still;
+    final still = _still;
     // Standing still, the waves never get round to coming back, so all of them stay.
-    if (!moving) _Waves.instance.since = null;
+    if (still) _Waves.instance.since = null;
+    // Unseen (a page over this one, a hidden tab), it stops following the clock, which is a plain ticker and wouldn't stop itself.
+    final moving = !still && TickerMode.valuesOf(context).enabled;
     if (moving == _following) return;
     _following = moving;
     moving ? _Waves.instance.join() : _Waves.instance.leave();
