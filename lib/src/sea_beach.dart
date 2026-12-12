@@ -534,6 +534,24 @@ List<_Bubble> _lace(math.Random r) => [
 /// One wave: its place in its round (0 to 1), its shape, how far it reaches past the sea's edge, and which it is, for its bubbles.
 typedef _Wave = ({double p, double seed, double reach, int i});
 
+/// The waves at [flow] of their round, but the [hidden] ones, each reaching its share of [sand] pixels of sand.
+List<_Wave> _waves(double flow, double sand, [int hidden = 0]) => [
+  for (var i = 0; i < _reach.length; i++)
+    if ((hidden & (1 << i)) == 0) (seed: i * 2.4 + .6, p: (flow + i / _reach.length) % 1, reach: _reach[i] * sand, i: i),
+];
+
+/// Where the waves coming in are now, for something afloat on the sea to ride them.
+abstract final class SeaBeachWaves {
+  /// The fronts of the waves coming in at [x], in pixels down a [SeaBeach] of [height] with its sea resting at [rest] and its waves
+  /// from [waveFrom] ([SeaBeach.waveFrom]). The ones drawing back are left out: they no longer carry anything.
+  static Iterable<double> frontsAt(double x, {required double height, required double rest, double waveFrom = 110}) sync* {
+    final sea = _SeaPainter(edge: rest, rest: rest, flow: _Waves.instance.flow, colors: SeaBeachPalette.day, out: waveFrom);
+    for (final w in _waves(sea.flow, height * (1 - rest).clamp(0.0, 1.0) / (1 - _reachAtEdge))) {
+      if (w.p < _SeaPainter._turn) yield sea._front(x, height * rest, w);
+    }
+  }
+}
+
 class _SeaPainter extends CustomPainter {
   const _SeaPainter({
     required this.edge,
@@ -955,10 +973,7 @@ class _SeaPainter extends CustomPainter {
     final edgeY = h * edge;
     // The waves keep to the sand left below the sea; above its resting place they reach as far as there.
     final sand = (1 - math.max(edge, rest)).clamp(0.0, 1.0) / (1 - _reachAtEdge);
-    final waves = <_Wave>[
-      for (var i = 0; i < _reach.length; i++)
-        if ((hidden & (1 << i)) == 0) (seed: i * 2.4 + .6, p: (flow + i / _reach.length) % 1, reach: _reach[i] * h * sand, i: i),
-    ]..sort((a, b) => b.p.compareTo(a.p)); // The one drawing back goes under the one coming in.
+    final waves = _waves(flow, h * sand, hidden)..sort((a, b) => b.p.compareTo(a.p)); // The one drawing back goes under the one coming in.
 
     // How far each has drawn back, 0 until it turns.
     double back(_Wave w) => w.p < _turn ? 0 : (w.p - _turn) / (1 - _turn);
